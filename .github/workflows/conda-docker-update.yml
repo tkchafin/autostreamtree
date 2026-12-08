@@ -60,9 +60,16 @@ jobs:
         shell: bash -l {0}
         env:
           ANACONDA_API_TOKEN: ${{ secrets.ANACONDA_TOKEN }}
+        # conda-build now writes .conda packages (.tar.bz2 before)
         run: |
+          shopt -s nullglob
+          pkgs=(./build/noarch/autostreamtree-*.conda
+                ./build/noarch/autostreamtree-*.tar.bz2)
+          if [ ${#pkgs[@]} -eq 0 ]; then
+            echo "no package in ./build/noarch"; ls -R ./build; exit 1
+          fi
           conda run -n base --live-stream anaconda upload --user ecoevoinfo \
-            --label main ./build/noarch/*.tar.bz2
+            --label main "${pkgs[@]}"
 
   build-and-push-docker:
     needs: build-and-upload-conda
