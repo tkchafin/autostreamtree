@@ -598,15 +598,38 @@ def get_gendist_mats(params, point_coords, popmap, seqs):
 
     # Calculate population genetic distance matrix
     if params.pop or params.geopop or params.clusterpop:
+        comp = {} if getattr(params, "locus_components", False) else None
         pop_gen = gendist.get_pop_genmat(params.dist, gen, popmap,
                                          point_coords, seqs,
                                          pop_agg=params.pop_agg,
                                          loc_agg=params.loc_agg,
                                          ploidy=params.ploidy,
-                                         global_het=params.global_het)
+                                         global_het=params.global_het,
+                                         components=comp)
+        if comp is not None:
+            if "num" not in comp:
+                print("WARNING: --locus_components needs -d FST or LINFST;",
+                      "not written")
+            else:
+                write_locus_components(str(params.out) +
+                                       ".locusComponents.npz",
+                                       list(popmap.keys()), comp)
 
     # Return pairwise distance matrix and population genetic distance matrix
     return gen, pop_gen
+
+
+def write_locus_components(path, pops, comp, blocks=None):
+    """Writes per-locus Weir & Cockerham terms (get_pop_genmat's
+    components) to a compressed .npz: pops (names, the order of the
+    arrays' last two axes), num and den (loci x pops x pops) and, when
+    given, blocks (a linkage block label per locus, e.g. its CHROM)."""
+    out = dict(pops=np.asarray([str(p) for p in pops]), num=comp["num"],
+               den=comp["den"])
+    if blocks is not None:
+        out["blocks"] = np.asarray([str(b) for b in blocks])
+    np.savez_compressed(path, **out)
+    print("Per-locus FST terms written to", path)
 
 
 def population_distances(vcf, popmap, dist="LINFST", concat="none",
@@ -659,6 +682,62 @@ def population_distances(vcf, popmap, dist="LINFST", concat="none",
                                      ploidy=ploidy, global_het=global_het)
     names = list(pops.keys())
     return pd.DataFrame(pop_gen, index=names, columns=names)
+
+
+def population_locus_components(vcf, popmap, concat="none"):
+    """
+    Per-locus Weir & Cockerham terms for every pair of populations from a
+    VCF, so that how pairwise FST varies across loci can be estimated by
+    other packages (for example the sampling covariance of the pairwise
+    values, by a jackknife over loci or linkage blocks).
+
+    Args:
+        vcf (str): Path to the VCF file.
+        popmap (str or dict): As population_distances().
+        concat (str): How SNPs are combined into loci, as -C/--concat
+            ("none": each SNP a locus; "loc": the SNPs of each CHROM one
+            locus; "all": a single locus).
+
+    Returns:
+        dict: pops (population names, sorted, as population_distances());
+        num and den (arrays of shape loci x pops x pops: each locus's
+        numerator a and denominator a + b + c for each pair, 0 where a
+        population has no data at the locus); blocks (the CHROM of each
+        locus, for a block jackknife over linked SNPs). The pooled
+        estimate of a pair is FST = num.sum(0) / den.sum(0), the value
+        population_distances(vcf, popmap, dist="FST", concat=concat)
+        gives before negative values are set to 0; LINFST =
+        FST / (1 - FST).
+    """
+    if concat not in ("none", "loc", "all"):
+        raise ValueError(f"Unknown concat option {concat}")
+    if not isinstance(popmap, dict):
+        popmap = read_popmap(popmap)
+    with VariantFile(vcf) as fh:
+        in_vcf = set(fh.header.samples)
+        chroms = [r.chrom for r in fh.fetch()]
+    pops = SortedDict()
+    for ind, pop in popmap.items():
+        if ind in in_vcf:
+            pops.setdefault(pop, []).append(ind)
+    if len(pops) < 2:
+        raise ValueError("Fewer than two populations have individuals in "
+                         "the VCF")
+    inds = SortedDict((ind, None) for p in pops.values() for ind in p)
+    seqs = read_vcf(vcf, concat=concat, popmap=pops)
+    comp = {}
+    gendist.get_pop_genmat("FST", None, pops, inds, seqs, components=comp)
+    if concat == "none":
+        blocks = chroms
+    elif concat == "loc":
+        blocks = [c for i, c in enumerate(chroms)
+                  if i == 0 or c != chroms[i - 1]]
+    else:
+        blocks = ["all"]
+    if len(blocks) != comp["num"].shape[0]:
+        raise RuntimeError("Loci and VCF records do not line up")
+    return dict(pops=list(pops.keys()), num=comp["num"], den=comp["den"],
+                blocks=np.asarray(blocks))
 
 
 def get_point_table(points):

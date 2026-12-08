@@ -651,3 +651,46 @@ def test_population_distances_popmap_dict():
     pd.testing.assert_frame_equal(a, b)
     with pytest.raises(ValueError, match="two populations"):
         funcs.population_distances(vcf, {"not_in_vcf": "x"})
+
+
+@pytest.mark.parametrize("concat", ["none", "loc"])
+def test_population_locus_components(concat):
+    # Summed over the loci, the per-locus terms give population_distances'
+    # FST (negative values are set to 0 there); one block label per locus
+    data = os.path.join(os.path.dirname(autostreamtree.__file__), "data")
+    vcf = os.path.join(data, "test_sub100.vcf.gz")
+    popmap = os.path.join(data, "test.popmap")
+    comp = funcs.population_locus_components(vcf, popmap, concat=concat)
+    fst = funcs.population_distances(vcf, popmap, dist="FST", concat=concat)
+    assert comp["pops"] == list(fst.index)
+    n = len(comp["pops"])
+    assert comp["num"].shape == comp["den"].shape
+    assert comp["num"].shape[1:] == (n, n)
+    assert len(comp["blocks"]) == comp["num"].shape[0]
+    iu = np.triu_indices(n, 1)
+    den = comp["den"].sum(0)[iu]
+    ok = den > 0
+    pooled = np.clip(comp["num"].sum(0)[iu][ok] / den[ok], 0, None)
+    np.testing.assert_allclose(pooled, fst.to_numpy()[iu][ok], rtol=0,
+                               atol=1e-12)
+
+
+def test_locus_components_cli(tmp_path, monkeypatch):
+    # --locus_components writes the same terms from the workflow
+    import autostreamtree.cli as cli
+    data = os.path.join(os.path.dirname(autostreamtree.__file__), "data")
+    vcf = os.path.join(data, "test_sub100.vcf.gz")
+    popmap = os.path.join(data, "test.popmap")
+    out = str(tmp_path / "out")
+    monkeypatch.setattr(sys, "argv", [
+        "autostreamtree", "-s", os.path.join(data, "test.shp"),
+        "-i", os.path.join(data, "test.coords"), "-v", vcf, "-p", popmap,
+        "-r", "GENDIST", "-d", "LINFST", "-o", out, "--locus_components"])
+    with pytest.raises(SystemExit) as done:
+        cli.main()
+    assert done.value.code in (None, 0)
+    f = np.load(f"{out}.locusComponents.npz")
+    comp = funcs.population_locus_components(vcf, popmap)
+    assert list(f["pops"]) == comp["pops"]
+    np.testing.assert_allclose(f["num"], comp["num"], rtol=0, atol=1e-12)
+    np.testing.assert_allclose(f["den"], comp["den"], rtol=0, atol=1e-12)

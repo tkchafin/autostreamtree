@@ -17,6 +17,7 @@ class parseArgs():
                  "loc_agg=", "pop_agg=", "sdist_agg=", "clusterpop",
                  "epsilon=", "min_samples=", "sclusterpop", "network=",
                  "overwrite", "reachid_col=", "length_col=", "coercemat",
+                 "locus_components",
                  "locmatdir=", "vcf=", "concat=", "edge_list=", "gdf_out=",
                  "seed="]
             )
@@ -48,6 +49,7 @@ class parseArgs():
         self.weight = "CSE67"
         self.permutations = 1000
         self.coercemat = False
+        self.locus_components = False
         self.method = "PEARSON"
         self.edge_list = None
         self.plots = False
@@ -176,6 +178,8 @@ class parseArgs():
                 self.global_het = True
             elif opt == "coercemat":
                 self.coercemat = True
+            elif opt == "locus_components":
+                self.locus_components = True
             elif opt in ("network", "n"):
                 self.network = arg
             elif opt in ("pop_agg", "P"):
@@ -289,6 +293,12 @@ aggregated w/ --pop_agg\n"
 labeled .tsv matrix\n"
             "    --coercemat     : [Boolean] Coerce negative values in input \
 matrix to zero\n"
+            "    --locus_components : [Boolean] With -d FST or LINFST and \
+populations,\n"
+            "                      also write each locus's Weir & Cockerham \
+numerator\n"
+            "                      and denominator per pair \
+(<out>.locusComponents.npz)\n"
             "    --het           : [Boolean] Count partial differences [e.g. \
 ind1=T, ind2=W]\n"
             "    --global_het    : Estimate Ht using global frequencies \
