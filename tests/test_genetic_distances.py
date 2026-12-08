@@ -247,3 +247,55 @@ def test_pop_genmat_warns_only_for_negative_distances(capsys):
     mat = gendist.get_pop_genmat("FST", None, popmap, None, apart)
     assert (mat[np.triu_indices(3, 1)] > 0).all()
     assert "Coercing" not in capsys.readouterr().out
+
+
+def test_pop_genmat_locus_components():
+    # Per-locus Weir & Cockerham terms: summed over the loci they give the
+    # pooled estimate of every pair; a locus where a population has no
+    # data contributes 0 to that pair only
+    gts = {
+        "a1": ["A/A", "A/T", "N/N", "A/A"],
+        "a2": ["A/T", "A/A", "N/N", "A/A"],
+        "b1": ["T/T", "A/T", "A/A", "A/T"],
+        "b2": ["T/T", "T/T", "A/T", "A/A"],
+        "b3": ["A/T", "T/T", "A/A", "T/T"],
+        "c1": ["A/A", "A/A", "T/T", "T/T"],
+        "c2": ["A/T", "A/A", "T/T", "A/T"],
+    }
+    popmap = SortedDict({"A": ["a1", "a2"], "B": ["b1", "b2", "b3"],
+                         "C": ["c1", "c2"]})
+    for dist in ("FST", "LINFST"):
+        comp = {}
+        mat = gendist.get_pop_genmat(dist, None, popmap, None, gts,
+                                     components=comp)
+        num, den = comp["num"], comp["den"]
+        assert num.shape == den.shape == (4, 3, 3)
+        # locus 3: population A has no data
+        assert num[2, 0, 1] == num[2, 0, 2] == den[2, 0, 1] == 0.0
+        assert den[2, 1, 2] > 0
+        fst = num.sum(0) / np.where(den.sum(0) > 0, den.sum(0), 1)
+        want = np.clip(fst, 0, None)
+        if dist == "LINFST":
+            want = want / (1 - want)
+        iu = np.triu_indices(3, 1)
+        np.testing.assert_allclose(mat[iu], want[iu], rtol=0, atol=1e-12)
+        # symmetric, nothing on the diagonal
+        np.testing.assert_array_equal(num, num.transpose(0, 2, 1))
+        assert not num[:, [0, 1, 2], [0, 1, 2]].any()
+    # other distances leave the dict untouched
+    comp = {}
+    gendist.get_pop_genmat("JOST", None, popmap, None, gts, components=comp)
+    assert comp == {}
+
+
+def test_pop_genmat_fst_no_shared_data_is_nan():
+    # A pair without any locus where both populations have data is NaN; it
+    # used to take the previous pair's value
+    gts = {"a1": ["A/A", "N/N"], "a2": ["A/T", "N/N"],
+           "b1": ["T/T", "A/A"], "b2": ["T/T", "A/T"],
+           "c1": ["N/N", "T/T"], "c2": ["N/N", "T/T"]}
+    popmap = SortedDict({"A": ["a1", "a2"], "B": ["b1", "b2"],
+                         "C": ["c1", "c2"]})
+    mat = gendist.get_pop_genmat("FST", None, popmap, None, gts)
+    assert mat[0, 1] > 0 and mat[1, 2] > 0
+    assert np.isnan(mat[0, 2]) and np.isnan(mat[2, 0])

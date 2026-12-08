@@ -17,11 +17,26 @@ further in the future, but for now only the following are supported:
 
 
 def get_pop_genmat(dist, indmat, popmap, dat, seqs, pop_agg="ARITH",
-                   loc_agg="ARITH", ploidy=2, global_het=False):
+                   loc_agg="ARITH", ploidy=2, global_het=False,
+                   components=None):
+    """Pairwise genetic distances among populations.
+
+    components: for FST and LINFST, an optional dict that receives the
+    per-locus Weir & Cockerham terms: "num" and "den", arrays of shape
+    (loci, populations, populations) holding each locus's numerator a and
+    denominator a + b + c for each pair (0 where a population has no data
+    at the locus, which is what the pooled estimate skips). The pooled
+    FST of a pair is sum(num) / sum(den) over the loci.
+    """
     # make matrix
     genmat = np.zeros((len(popmap), len(popmap)))
     # establish as nan
     genmat[:] = np.nan
+    keep_comp = components is not None and dist in ("FST", "LINFST")
+    if keep_comp:
+        nloc = len(seqs[popmap.values()[0][-1]])
+        comp_num = np.zeros((nloc, len(popmap), len(popmap)))
+        comp_den = np.zeros((nloc, len(popmap), len(popmap)))
     # for each combination, either average ind distances or calc freq dist
     for ia, ib in itertools.combinations(range(0, len(popmap)), 2):
         if dist in ["PDIST"]:
@@ -119,10 +134,14 @@ def get_pop_genmat(dist, indmat, popmap, dat, seqs, pop_agg="ARITH",
                 (n, d) = two_pop_weir_cockerham_fst(seqs1, seqs2)
                 num.append(n)
                 denom.append(d)
+                if keep_comp:
+                    comp_num[loc, ia, ib] = comp_num[loc, ib, ia] = n
+                    comp_den[loc, ia, ib] = comp_den[loc, ib, ia] = d
 
-            # if either population lacking data, set value to nan
+            # if either population lacking data, set value to nan (the bare
+            # expression here left theta at the previous pair's value)
             if len(num) <= 0 or len(denom) <= 0:
-                np.nan
+                theta = np.nan
             # if denominator is 0, set Fst to 0
             elif np.sum(denom) == 0.0:
                 theta = 0.0
@@ -176,6 +195,9 @@ def get_pop_genmat(dist, indmat, popmap, dat, seqs, pop_agg="ARITH",
     if (genmat < 0.0).any():
         print("WARNING: Coercing negative distances to 0.0")
         genmat[genmat < 0.0] = 0.0
+    if keep_comp:
+        components["num"] = comp_num
+        components["den"] = comp_den
     return genmat
 
 
