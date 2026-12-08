@@ -3,70 +3,86 @@ name: Conda and Docker Update
 on:
   release:
     types: [published]
+  # re-run the upload for an existing release tag (e.g. after a failure)
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release tag to build and upload (e.g. 1.2.0)"
+        required: true
+
+env:
+  VERSION: ${{ github.event.release.tag_name || inputs.version }}
 
 jobs:
   build-and-upload-conda:
     runs-on: ubuntu-latest
     steps:
       - name: Check Out Code
-        uses: actions/checkout@v2
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.VERSION }}
 
       - name: Set Package Version
         shell: bash
         run: |
-          echo "__version__ = '${{ github.event.release.tag_name }}'" > version.py
+          echo "__version__ = '${VERSION}'" > version.py
 
       - name: Update Version in Conda Recipe
         shell: bash
         run: |
-          sed -i "s/\$VERSION/${{ github.event.release.tag_name }}/g" conda-recipe/meta.yaml
+          sed -i "s/\$VERSION/${VERSION}/g" conda-recipe/meta.yaml
 
       - name: Validate versions
         run: cat conda-recipe/meta.yaml; cat version.py
 
       - name: Set up Conda
-        uses: conda-incubator/setup-miniconda@v2
+        uses: conda-incubator/setup-miniconda@v3
         with:
+          miniforge-version: latest
           auto-update-conda: true
-          activate-environment: build-env
-          python-version: "3.10"
-          miniconda-version: latest
 
+      # conda-build in base: recent conda finds `conda build` only there,
+      # and the version spec is quoted (unquoted, bash read >= as a
+      # redirect)
       - name: Install Dependencies
-        shell: bash -l {0} 
+        shell: bash -l {0}
         run: |
-          conda install -y anaconda::conda-build>=24.1.0 anaconda-client conda-verify
+          conda install -y -n base "conda-build>=24.1.0" anaconda-client
 
+      # no `|| true`: a failed build stops the release here, not at upload
       - name: Build Conda Package
-        shell: bash -l {0} 
+        shell: bash -l {0}
         run: |
-          conda build conda-recipe --output-folder ./build -c ecoevoinfo -c conda-forge -c bioconda || true 
+          conda run -n base --live-stream conda-build conda-recipe \
+            --output-folder ./build -c ecoevoinfo -c conda-forge -c bioconda
 
       - name: Upload Conda Package to Anaconda Cloud
         shell: bash -l {0}
         env:
           ANACONDA_API_TOKEN: ${{ secrets.ANACONDA_TOKEN }}
         run: |
-          anaconda upload --user ecoevoinfo --label main ./build/noarch/*.tar.bz2
+          conda run -n base --live-stream anaconda upload --user ecoevoinfo \
+            --label main ./build/noarch/*.tar.bz2
 
   build-and-push-docker:
     needs: build-and-upload-conda
     runs-on: ubuntu-latest
     steps:
     - name: Check Out Repo
-      uses: actions/checkout@v2
+      uses: actions/checkout@v4
+      with:
+        ref: ${{ env.VERSION }}
 
     - name: Log in to Docker Hub
-      uses: docker/login-action@v1
+      uses: docker/login-action@v3
       with:
         username: ${{ secrets.DOCKERHUB_USERNAME }}
         password: ${{ secrets.DOCKERHUB_TOKEN }}
 
     - name: Build and Push Docker Image
-      uses: docker/build-push-action@v2
+      uses: docker/build-push-action@v6
       with:
         context: .
         file: ./docker/Dockerfile
         push: true
-        tags: tkchafin/autostreamtree:latest,tkchafin/autostreamtree:${{ github.event.release.tag_name }}
-
+        tags: tkchafin/autostreamtree:latest,tkchafin/autostreamtree:${{ env.VERSION }}
